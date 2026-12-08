@@ -1,0 +1,139 @@
+# FiraGW-GB 默认融合配置。本地字体目录通过 --base-dir / --overlay-dir 传入，不写入本文件。
+
+family:
+  name: FiraGW GB
+  ps_name: FiraGWGB
+  vendor_id: FRGW  # OS/2 achVendID，必须恰好 4 个字符
+  glyph_prefix: "fg."
+
+# 对外版本号去掉 tag 的 v 前缀后按「底本-覆盖」拼接，如 1.530-4.301。
+# head.fontRevision 只能存 16.16 定点数，默认取底本版本；完整版本写在 nameID 5。
+version:
+  pattern: "{base}-{overlay}"
+  name_table: "Version {version}"
+  font_revision_from: base
+
+weights:
+  - name: Light
+  - name: Regular
+  - name: Medium
+
+output:
+  filename: "{ps_name}-{weight}.ttf"
+  ofl_file: OFL.txt
+
+upm:
+  scale_overlay_to_base: true  # 覆盖字体轮廓与水平度量缩放到底本 UPM
+
+# 不得作为空白分词后的菜单主名称出现；版权与许可声明（nameID 0/13/14）不受此限。
+# 家族名 FiraGW GB 取自 Fira + LXGW，本身不是上游保留字体名的整词。
+reserved_names:
+  - Fira
+  - FiraSans
+  - Fira Sans
+  - LXGW
+  - 霞鹜
+  - 霞鶩
+  - 霞鷗
+  - 落霞孤鹜
+  - 落霞孤鶩
+  - 落霞孤鷗
+
+copyright:
+  # 保留上游声明，并注明文楷 ADDITIONAL PERMISSION 不适用于本融合。
+  statements:
+    - >-
+      Copyright 2022-2026 LXGW (https://github.com/lxgw/LxgwWenKaiGB), with Reserved Font Name
+      '霞鹜', '霞鶩', '落霞孤鹜', '落霞孤鶩' and 'LXGW'. [ADDITIONAL PERMISSION] The Reserved Font
+      Names '霞鹜', '霞鶩', '落霞孤鹜', '落霞孤鶩' and 'LXGW' may continue to be used in Modified
+      Versions recompiled from the Original Version, without modifications to the font source
+      code; or in Modified Versions subsetted or converted to other formats (e.g., WOFF/WOFF2)
+      solely for web font delivery, provided such Modified Versions are not made available as
+      installable desktop fonts (e.g., on mainstream platforms like Google Fonts, or third-party
+      non-commercial platforms recognized by the author @lxgw; other web font platforms please
+      contact the author @lxgw for confirmation).
+    - Copyright 2020 The Klee Project Authors (https://github.com/fontworks-fonts/Klee)
+    - "Digitized data copyright 2012-2018: The Mozilla Foundation, Telefonica S.A., Carrois Corporate GbR and bBox Type GmbH."
+    - >-
+      Copyright 2026 The FiraGW GB Project Authors. This derived font is named FiraGW GB
+      (from Fira + LXGW) and does not use the reserved font names of the source projects
+      as the primary menu family name. The [ADDITIONAL PERMISSION] reproduced above comes
+      from LXGW WenKai GB and does not apply to this Modified Version, which replaces glyphs
+      and is not a mere recompile, subset, or format conversion.
+  must_contain:
+    - Mozilla Foundation
+    - Carrois
+    - LXGW
+    - Klee Project Authors
+
+license:
+  name: SIL Open Font License, Version 1.1
+  text: >-
+    This Font Software is licensed under the SIL Open Font License, Version 1.1.
+    This license is available with a FAQ at: https://openfontlicense.org
+  url: https://openfontlicense.org
+
+# 使用比例宽 TTF，排除 Mono。
+base:
+  github: lxgw/LxgwWenkaiGB
+  expected_upm: 1000
+  local_filename: "LXGWWenKaiGB-{weight}.ttf"
+  release:
+    stable_only: true
+    reject_tag_pattern: '(?i)(^|[-._])(rc|pre|alpha|beta|nightly|snapshot)([-._]|$)'
+    assets:
+      - kind: file
+        name: "LXGWWenKaiGB-{weight}.ttf"
+        exclude: "*Mono*"
+      - kind: archive
+        name: "lxgw-wenkai-gb-v{version}.zip"
+        inner: "**/LXGWWenKaiGB-{weight}.ttf"
+        inner_exclude: "*Mono*"
+
+# Fira Sans 已停止迭代，无 GitHub Release；固定 pin 到终版 4.301 仓库归档。
+# 使用 Normal/Roman 比例宽 TTF，排除 Italic / Compressed / Condensed / Mono。
+overlay:
+  github: bBoxType/FiraSans
+  expected_upm: 1000
+  local_filename: "FiraSans-{weight}.ttf"
+  pin:
+    version: "4.301"
+    ref: "f54eeb3124c63fe9b5bcd36d09d1cd46788cd15e"
+    archive_url: "https://github.com/{github}/archive/{ref}.zip"
+  release:
+    assets:
+      - kind: archive
+        inner: "**/Fira_Sans_4_3/Fonts/Fira_Sans_TTF_4301/Normal/Roman/FiraSans-{weight}.ttf"
+        inner_exclude:
+          - "*Italic*"
+          - "*Compressed*"
+          - "*Condensed*"
+          - "*Mono*"
+
+verify:
+  check_ascii_letters_digits: true
+  must_match_overlay:
+    - 0x2010  # hyphen
+    - 0x2018
+    - 0x2019
+    - 0x201A
+    - 0x201B
+    - 0x201C
+    - 0x201D
+    - 0x201E
+    - 0x201F
+    - 0x2026  # ellipsis
+    - 0x0022
+    - 0x0027
+    - 0x00AB
+    - 0x00BB
+  must_remain_base:
+    - 0x4E00
+    - 0x4E8C
+    - 0x6587
+    - 0x6977
+    - 0x3001
+    - 0x3002
+    - 0xFF0C
+    - 0xFF01
+    - 0xAC00
