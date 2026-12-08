@@ -11,7 +11,15 @@ from typing import Optional
 
 from firagw import __version__ as tool_version
 from firagw.config import Config, ConfigError, load_config
-from firagw.fetch import FetchError, fetch_source, resolve_source_version, write_manifest
+from firagw.fetch import (
+    FetchError,
+    _pin_archive_url,
+    _pin_cfg,
+    _resolve_pin_meta,
+    fetch_source,
+    resolve_source_version,
+    write_manifest,
+)
 from firagw.overlay import overlay_all
 from firagw.util import compose_version, strip_version_prefix
 from firagw.verify import verify_all
@@ -28,7 +36,7 @@ def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--out-dir", default="build/out", help="融合输出目录（应被 gitignore）")
     p.add_argument("--cache-dir", default="build/cache", help="上游下载缓存目录（应被 gitignore）")
     p.add_argument("--base-tag", default=None, help="底本仓库的 Release tag，例如 v1.530；省略则取最新稳定版")
-    p.add_argument("--overlay-tag", default=None, help="覆盖字体 Release tag；若配置了 pin 则忽略")
+    p.add_argument("--overlay-tag", default=None, help="覆盖字体上游 tag；覆盖端已配置 pin（无 GitHub Release），此项会被忽略")
     p.add_argument("--base-version", default=None, help="本地构建时底本稳定版本号（可无 v 前缀），例如 1.530")
     p.add_argument("--overlay-version", default=None, help="本地构建时覆盖字体稳定版本号，例如 4.1")
     p.add_argument("--manifest", default="build/manifest.json", help="写入版本与路径清单的 JSON 文件")
@@ -148,10 +156,8 @@ def _write_release_notes(
 
 ## 来源
 
-- 底本：`{base_repo}` {base_tag}
-  {base_url}
-- 覆盖：`{overlay_repo}` {overlay_tag}
-  {overlay_url}
+{base_source}
+{overlay_source}
 
 字体对外版本号按「底本-覆盖」拼接为 `{version}`（已去掉 tag 上的 v 前缀）。
 
@@ -172,22 +178,47 @@ def _write_release_notes(
         title=title,
         version=version,
         base_repo=base.get("repo") or cfg.source("base")["github"],
-        base_tag=base.get("tag") or base.get("version"),
-        base_url=base.get("url") or "",
+        base_source=_source_block(cfg, "base", base, "底本"),
         overlay_repo=overlay.get("repo") or cfg.source("overlay")["github"],
-        overlay_tag=overlay.get("tag") or overlay.get("version"),
-        overlay_url=overlay.get("url") or "",
+        overlay_source=_source_block(cfg, "overlay", overlay, "覆盖"),
         weights=weights,
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
 
+def _pin_info(cfg: Config, role: str, meta: dict) -> Optional[dict]:
+    """该来源若固定 pin（无 GitHub Release），返回 pin 元数据（含 ref 与仓库归档 URL）。"""
+    src = cfg.source(role)
+    if _pin_cfg(src) is None:
+        return None
+    if meta.get("pin"):
+        return meta
+    return _resolve_pin_meta(cfg, role)
+
+
+def _source_block(cfg: Config, role: str, meta: dict, label: str) -> str:
+    """发布说明「来源」一节中某一端的两行：仓库与版本、链接（pin 时说明取自仓库归档）。"""
+    repo = meta.get("repo") or cfg.source(role)["github"]
+    pin_meta = _pin_info(cfg, role, meta)
+    if pin_meta is not None:
+        ref = str(pin_meta.get("ref") or "").strip()
+        version = strip_version_prefix(str(meta.get("version") or pin_meta.get("version") or ""))
+        archive_url = meta.get("archive_url") or _pin_archive_url(cfg.source(role), _pin_cfg(cfg.source(role)))
+        return (
+            "- %s：`%s` %s（固定 commit `%s` 的仓库归档，该仓库无 GitHub Release）\n"
+            "  %s"
+        ) % (label, repo, version, ref, archive_url)
+    tag = meta.get("tag") or meta.get("version")
+    url = meta.get("url") or ""
+    return "- %s：`%s` %s\n  %s" % (label, repo, tag, url)
+
+
 def _local_meta(cfg: Config, role: str, version: str, directory: Optional[Path]) -> dict:
     repo = cfg.source(role)["github"]
     ver = strip_version_prefix(version)
     tag = version if version.lower().startswith("v") and len(version) > 1 and version[1].isdigit() else "v%s" % ver
-    return {
+    meta = {
         "role": role,
         "repo": repo,
         "tag": tag,
@@ -198,6 +229,17 @@ def _local_meta(cfg: Config, role: str, version: str, directory: Optional[Path])
         "local_dir": str(directory) if directory else None,
         "source": "local",
     }
+    pin_meta = _pin_info(cfg, role, meta)
+    if pin_meta is not None:
+        src = cfg.source(role)
+        meta.update({
+            "url": pin_meta["url"],
+            "name": pin_meta["name"],
+            "pin": True,
+            "ref": pin_meta["ref"],
+            "archive_url": _pin_archive_url(src, _pin_cfg(src)),
+        })
+    return meta
 
 
 def _resolve_versions(args, base_meta: dict, overlay_meta: dict) -> tuple:
@@ -362,7 +404,7 @@ def main(argv=None) -> int:
     parser.add_argument("--version", action="version", version="firagw-tools %s" % tool_version)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_fetch = sub.add_parser("fetch", help="从上游 GitHub 稳定 Release 下载字体资产")
+    p_fetch = sub.add_parser("fetch", help="从上游下载字体资产：底本取稳定 Release，覆盖端取固定 pin 的仓库归档")
     _add_common(p_fetch)
     p_fetch.set_defaults(func=cmd_fetch)
 
@@ -381,7 +423,7 @@ def main(argv=None) -> int:
     p_version = sub.add_parser("version", help="只解析将要发布的拼接版本号，不下载字体")
     p_version.add_argument("--config", default=str(DEFAULT_CONFIG), help="YAML 配置文件路径")
     p_version.add_argument("--base-tag", default=None, help="底本仓库的 Release tag，例如 v1.530；省略则取最新稳定版")
-    p_version.add_argument("--overlay-tag", default=None, help="覆盖字体 Release tag；若配置了 pin 则忽略")
+    p_version.add_argument("--overlay-tag", default=None, help="覆盖字体上游 tag；覆盖端已配置 pin（无 GitHub Release），此项会被忽略")
     p_version.add_argument("--base-version", default=None, help="直接指定底本版本号（须与 --overlay-version 同时给出，不查询上游）")
     p_version.add_argument("--overlay-version", default=None, help="直接指定覆盖字体版本号")
     p_version.set_defaults(func=cmd_version)
