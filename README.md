@@ -1,6 +1,6 @@
 # FiraGW-GB
 
-FiraGW GB 是一款非官方衍生字体：把 [Fira Sans](https://github.com/bBoxType/FiraSans) 4.301 的静态比例宽字形，按 cmap 交集覆盖进 [霞鹜文楷 GB](https://github.com/lxgw/LxgwWenkaiGB)。只提供 Light、Regular、Medium。默认烘焙斜杠零，并迁入 liga/kern 与可开关的 tnum/case。与上游原作者无关。
+FiraGW GB 是一款非官方衍生字体：把 [Fira Sans](https://github.com/bBoxType/FiraSans) 4.301 的静态比例宽字形，按 cmap 交集覆盖进 [霞鹜文楷 GB](https://github.com/lxgw/LxgwWenkaiGB)。只提供 Light、Regular、Medium。迁入默认生效的 liga/kern，并提供可开关的 tnum / case / zero（斜杠零不默认烘焙）。与上游原作者无关。
 
 本仓库由维护者自行维护，不接受外部贡献（不接受 PR / 不接受贡献代码）。
 

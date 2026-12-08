@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""从覆盖字体迁入选定的 GSUB/GPOS 特性，并烘焙斜杠零。"""
+"""从覆盖字体（Fira Sans）迁入选定的 GSUB/GPOS 特性。
+
+默认迁入 liga / kern；可选迁入 tnum / case / zero。不烘焙斜杠零：U+0030 仍指向普通 0（fg.zero），
+打开 zero 特性后才替换为 Fira 的 zero.zero 斜杠零。
+"""
 
 from __future__ import annotations
 
@@ -42,13 +46,17 @@ FORBIDDEN_FEATURES = frozenset(
         "ccmp",
         "mark",
         "mkmk",
-        "zero",  # 斜杠零改为烘焙，不依赖 zero 特性
     }
 )
+
+ALLOWED_IMPORT = frozenset({"liga", "kern"})
+ALLOWED_OPTIONAL = frozenset({"tnum", "case", "zero"})
 
 
 def features_config(cfg) -> dict:
     raw = cfg.get("features", default={}) or {}
+    if bool(raw.get("bake_zero", False)):
+        raise RuntimeError("FiraGW-GB 不再支持 bake_zero；请用 optional 中的 zero 特性按需开启斜杠零")
     import_tags = [str(t) for t in (raw.get("import") or [])]
     optional_tags = [str(t) for t in (raw.get("optional") or [])]
     for tag in import_tags + optional_tags:
@@ -56,8 +64,13 @@ def features_config(cfg) -> dict:
             raise RuntimeError("配置禁止迁入特性 %r" % tag)
         if tag.startswith("ss") and tag[2:].isdigit():
             raise RuntimeError("配置禁止迁入风格集 %r" % tag)
+    for tag in import_tags:
+        if tag not in ALLOWED_IMPORT and tag not in ALLOWED_OPTIONAL:
+            raise RuntimeError("未知的默认迁入特性 %r（允许：%s）" % (tag, ", ".join(sorted(ALLOWED_IMPORT | ALLOWED_OPTIONAL))))
+    for tag in optional_tags:
+        if tag not in ALLOWED_OPTIONAL and tag not in ALLOWED_IMPORT:
+            raise RuntimeError("未知的可选特性 %r（允许：%s）" % (tag, ", ".join(sorted(ALLOWED_OPTIONAL))))
     return {
-        "bake_zero": bool(raw.get("bake_zero", False)),
         "import": import_tags,
         "optional": optional_tags,
     }
@@ -173,10 +186,6 @@ def _collect_single_subst_glyphs(overlay: TTFont, tag: str, *, skip_osf: bool = 
     return names
 
 
-def _bake_zero_extra_glyphs() -> set[str]:
-    return {"zero.zero", "zero.tf.zero", "zero.tf"}
-
-
 def ensure_feature_glyphs(
     base: TTFont,
     overlay: TTFont,
@@ -196,10 +205,9 @@ def ensure_feature_glyphs(
         wanted |= _collect_single_subst_glyphs(overlay, "case")
     if "tnum" in tags:
         wanted |= _collect_single_subst_glyphs(overlay, "tnum", skip_osf=True)
-        if feat_cfg["bake_zero"]:
-            wanted |= _bake_zero_extra_glyphs()
-    if feat_cfg["bake_zero"]:
-        wanted |= _bake_zero_extra_glyphs()
+    if "zero" in tags:
+        # Fira 的 zero：zero -> zero.zero、zero.tf -> zero.tf.zero（另含旧体数字变体，不迁）
+        wanted |= _collect_single_subst_glyphs(overlay, "zero", skip_osf=True)
 
     prefix = cfg.glyph_prefix
     added = 0
@@ -218,16 +226,6 @@ def ensure_feature_glyphs(
         if len(copied) > before:
             added += 1
     return {"feature_glyphs_added": added, "feature_glyphs_skipped": skipped}
-
-
-def bake_slashed_zero(base: TTFont, copied: dict) -> dict:
-    """将 U+0030 默认映射到斜杠零轮廓（不依赖 zero 特性）。"""
-    from firagw.overlay import update_cmap_codepoint
-    if "zero.zero" not in copied:
-        raise RuntimeError("bake_zero 需要已拷贝 zero.zero 字形")
-    target = copied["zero.zero"]
-    update_cmap_codepoint(base, 0x0030, target)
-    return {"baked_zero": target}
 
 
 def _scale_value_record(value, scale: float) -> None:
@@ -436,30 +434,14 @@ def _import_liga(base: TTFont, overlay: TTFont, name_map: dict) -> list[str]:
     return notes
 
 
-def _tnum_mapping_builder(name_map: dict, bake_zero: bool):
+def _tnum_mapping_builder(name_map: dict):
     def builder(old_mapping: dict) -> dict:
         out = {}
         for src, dst in old_mapping.items():
             if ".osf" in src or ".tosf" in src or ".osf" in dst or ".tosf" in dst:
                 continue
-            if bake_zero and src == "zero":
-                # 默认 0 已是斜杠零：tnum 时切到斜杠等宽零
-                if "zero.zero" in name_map and "zero.tf.zero" in name_map:
-                    out[name_map["zero.zero"]] = name_map["zero.tf.zero"]
-                elif "zero.zero" in name_map and "zero.tf" in name_map:
-                    out[name_map["zero.zero"]] = name_map["zero.tf"]
-                continue
-            if src not in name_map:
-                continue
-            target = dst
-            if bake_zero and dst == "zero.tf" and "zero.tf.zero" in name_map:
-                target = "zero.tf.zero"
-            if target not in name_map:
-                continue
-            out[name_map[src]] = name_map[target]
-        # 若仍保留圆零字形，一并指向斜杠等宽零，避免遗漏
-        if bake_zero and "zero" in name_map and "zero.tf.zero" in name_map:
-            out.setdefault(name_map["zero"], name_map["zero.tf.zero"])
+            if src in name_map and dst in name_map:
+                out[name_map[src]] = name_map[dst]
         return out
 
     return builder
@@ -536,15 +518,14 @@ def apply_selected_features(
     glyph_order: list,
     scale: float,
 ) -> dict:
-    """在已完成 cmap 轮廓替换后，迁入配置选定的特性并烘焙斜杠零。"""
+    """在已完成 cmap 轮廓替换后，迁入配置选定的特性。"""
     feat_cfg = features_config(cfg)
     stats = {
-        "bake_zero": feat_cfg["bake_zero"],
         "import": list(feat_cfg["import"]),
         "optional": list(feat_cfg["optional"]),
         "notes": [],
     }
-    if not feat_cfg["bake_zero"] and not feat_cfg["import"] and not feat_cfg["optional"]:
+    if not feat_cfg["import"] and not feat_cfg["optional"]:
         stats["notes"].append("未配置 features，跳过特性迁移")
         return stats
 
@@ -552,11 +533,6 @@ def apply_selected_features(
         base, overlay, cfg, copied, existing_names, glyph_order, scale, feat_cfg
     )
     stats.update(glyph_stats)
-
-    if feat_cfg["bake_zero"]:
-        bake_info = bake_slashed_zero(base, copied)
-        stats.update(bake_info)
-        stats["notes"].append("已烘焙 U+0030 -> %s（斜杠零）" % bake_info["baked_zero"])
 
     # 刷新顺序，供后续 lookup 使用最新 name_map
     base.setGlyphOrder(glyph_order)
@@ -574,13 +550,20 @@ def apply_selected_features(
                 overlay,
                 "tnum",
                 name_map,
-                _tnum_mapping_builder(name_map, feat_cfg["bake_zero"]),
+                _tnum_mapping_builder(name_map),
             )
         )
     if "case" in tags_optional or "case" in tags_default:
         stats["notes"].extend(
             _import_single_feature(
                 base, overlay, "case", name_map, _case_mapping_builder(name_map)
+            )
+        )
+    # zero 的查找追加在 tnum 之后：tnum 先把 zero 换成 zero.tf，再由 zero 换成 zero.tf.zero
+    if "zero" in tags_optional or "zero" in tags_default:
+        stats["notes"].extend(
+            _import_single_feature(
+                base, overlay, "zero", name_map, _tnum_mapping_builder(name_map)
             )
         )
     if "kern" in tags_default or "kern" in tags_optional:

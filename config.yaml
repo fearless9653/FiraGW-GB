@@ -111,16 +111,17 @@ overlay:
           - "*Mono*"
 
 
-# OpenType 特性：斜杠零默认烘焙；liga/kern 默认生效；tnum/case 可开关。
+# OpenType 特性：liga/kern 默认生效；tnum / case / zero 可开关。
+# 不烘焙斜杠零（U+0030 仍为普通 0；打开 zero 后才换成 Fira 的 zero.zero）。
 # 不迁入 onum/lnum/pnum/smcp/c2sc/cpsp/calt/ordn/locl/ss*/salt 等低频或风格向特性。
 features:
-  bake_zero: true
   import:
     - liga
     - kern
   optional:
     - tnum
     - case
+    - zero
 
 verify:
   check_ascii_letters_digits: true

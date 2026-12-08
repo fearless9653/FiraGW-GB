@@ -45,6 +45,26 @@ def _unique_feature_tags(font: TTFont, table_tag: str) -> set:
     return set(feature_tags(font, table_tag))
 
 
+def _feature_single_subst(font: TTFont, tag: str) -> tuple[dict, list[int]]:
+    """返回 GSUB 中某特性的单替换映射（已合并各 lookup）及其 lookup 索引。"""
+    mapping: dict = {}
+    indices: list[int] = []
+    if "GSUB" not in font:
+        return mapping, indices
+    gsub = font["GSUB"].table
+    for fr in gsub.FeatureList.FeatureRecord:
+        if fr.FeatureTag != tag:
+            continue
+        for idx in fr.Feature.LookupListIndex:
+            if idx not in indices:
+                indices.append(idx)
+            lu = gsub.LookupList.Lookup[idx]
+            for st in lu.SubTable:
+                inner = st.ExtSubTable if hasattr(st, "ExtSubTable") else st
+                mapping.update(getattr(inner, "mapping", None) or {})
+    return mapping, indices
+
+
 
 def _liga_has_fi(font: TTFont) -> bool:
     if "GSUB" not in font:
@@ -109,7 +129,6 @@ def _pair_xadv(font: TTFont, left: str, right: str):
 
 def check_features(cfg: Config, out: TTFont, overlay: TTFont, base: TTFont, scale: float, problems: list, notes: list) -> None:
     feat = cfg.get("features", default={}) or {}
-    bake_zero = bool(feat.get("bake_zero", False))
     wanted_import = set(feat.get("import") or [])
     wanted_optional = set(feat.get("optional") or [])
     gsub_tags = _unique_feature_tags(out, "GSUB")
@@ -123,17 +142,17 @@ def check_features(cfg: Config, out: TTFont, overlay: TTFont, base: TTFont, scal
             problems.append("不应迁入的特性出现在成品中：%s" % tag)
 
     out_cmap = out.getBestCmap() or {}
-    if bake_zero:
-        zero_name = out_cmap.get(0x0030)
-        if not zero_name:
-            problems.append("缺少 U+0030")
-        else:
-            if "zero.zero" not in zero_name:
-                problems.append("bake_zero 开启但 U+0030 指向 %r，期望斜杠零字形名含 zero.zero" % zero_name)
-            elif not same_outline(out, zero_name, overlay, "zero.zero", 1.0, scale):
-                problems.append("U+0030 斜杠零轮廓与 Fira zero.zero 不一致")
-            else:
-                notes.append("U+0030 已烘焙为斜杠零（%s）" % zero_name)
+    overlay_cmap_local = overlay.getBestCmap() or {}
+    zero_name = out_cmap.get(0x0030)
+    plain_zero = overlay_cmap_local.get(0x0030)
+    if not zero_name:
+        problems.append("缺少 U+0030")
+    elif plain_zero and not same_outline(out, zero_name, overlay, plain_zero, 1.0, scale):
+        problems.append("默认 U+0030（%r）轮廓与 Fira 普通零 %r 不一致，不应烘焙斜杠零" % (zero_name, plain_zero))
+    elif "zero.zero" in overlay.getGlyphOrder() and same_outline(out, zero_name, overlay, "zero.zero", 1.0, scale):
+        problems.append("默认 U+0030（%r）为斜杠零轮廓，不应烘焙斜杠零" % zero_name)
+    else:
+        notes.append("默认 U+0030 为普通零（%s），未烘焙斜杠零" % zero_name)
 
     if "liga" in wanted_import or "liga" in wanted_optional:
         if "liga" not in gsub_tags:
@@ -180,6 +199,38 @@ def check_features(cfg: Config, out: TTFont, overlay: TTFont, base: TTFont, scal
         else:
             notes.append("含可开关 case")
 
+    if "tnum" in wanted_optional or "tnum" in wanted_import:
+        tnum_map, _ = _feature_single_subst(out, "tnum")
+        if "tnum" in gsub_tags:
+            if zero_name and tnum_map.get(zero_name, "").endswith("zero.tf"):
+                notes.append("tnum：%s -> %s" % (zero_name, tnum_map[zero_name]))
+            else:
+                problems.append("tnum 中未找到默认零 %r -> *.zero.tf 映射" % zero_name)
+
+    if "zero" in wanted_optional or "zero" in wanted_import:
+        if "zero" not in gsub_tags:
+            problems.append("缺少 zero 特性")
+        else:
+            zero_map, zero_idx = _feature_single_subst(out, "zero")
+            target = zero_map.get(zero_name) if zero_name else None
+            if not target or not target.endswith("zero.zero"):
+                problems.append("zero 特性存在但未找到默认零 %r -> *.zero.zero 映射（实际 %r）" % (zero_name, target))
+            elif not same_outline(out, target, overlay, "zero.zero", 1.0, scale):
+                problems.append("zero 特性目标 %r 轮廓与 Fira zero.zero 不一致" % target)
+            else:
+                notes.append("含可开关 zero（%s -> %s）" % (zero_name, target))
+            # tnum + zero 同时开启：tnum 先执行，zero.tf 再被 zero 换成斜杠等宽零
+            tnum_map, tnum_idx = _feature_single_subst(out, "tnum")
+            tf_name = tnum_map.get(zero_name) if zero_name else None
+            if tf_name:
+                tf_target = zero_map.get(tf_name)
+                if not tf_target or not tf_target.endswith("zero.tf.zero"):
+                    problems.append("zero 特性中未找到 %r -> *.zero.tf.zero 映射（实际 %r）" % (tf_name, tf_target))
+                elif zero_idx and tnum_idx and min(zero_idx) < max(tnum_idx):
+                    problems.append("zero 查找（%s）排在 tnum 查找（%s）之前，tnum+zero 无法得到斜杠等宽零" % (zero_idx, tnum_idx))
+                else:
+                    notes.append("tnum+zero：%s -> %s -> %s" % (zero_name, tf_name, tf_target))
+
     # 汉字样本仍由 must_remain_base 覆盖
     print("  GSUB features", sorted(gsub_tags))
     print("  GPOS features", sorted(gpos_tags))
@@ -187,15 +238,8 @@ def check_features(cfg: Config, out: TTFont, overlay: TTFont, base: TTFont, scal
 
 
 def _expected_overlay_glyph(cfg: Config, overlay: TTFont, cp: int, overlay_cmap: dict) -> str | None:
-    """bake_zero 时 U+0030 应对齐 Fira 的 zero.zero，而非默认 zero。"""
-    name = overlay_cmap.get(cp)
-    if name is None:
-        return None
-    feat = cfg.get("features", default={}) or {}
-    if bool(feat.get("bake_zero", False)) and cp == 0x0030:
-        if "zero.zero" in overlay.getGlyphOrder():
-            return "zero.zero"
-    return name
+    """交集码位默认应对齐覆盖字体 cmap 中的字形（U+0030 为普通零，不烘焙斜杠零）。"""
+    return overlay_cmap.get(cp)
 
 
 def check_one(

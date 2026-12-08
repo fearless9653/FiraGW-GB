@@ -13,9 +13,9 @@
 
 由 `config.yaml` 的 `features` 段控制，在文楷原有 GSUB/GPOS 上**追加** Fira 的选定查找，不整表替换：
 
-- `bake_zero: true`：默认把 U+0030 烘焙为 Fira 的 `zero.zero` 斜杠零（不依赖应用打开 `zero` 特性）。
 - `import: [liga, kern]`：迁入后由 shaping 默认启用——标准连字与西文字距。
-- `optional: [tnum, case]`：可开关；`tnum` 在烘焙斜杠零时把默认零映射到 `zero.tf.zero`（斜杠等宽零）。
+- `optional: [tnum, case, zero]`：可开关。`zero` 把普通 `0` 换成 Fira 的 `zero.zero` 斜杠零；**不会**把斜杠零烘焙进默认 U+0030。`tnum` 与 `zero` 同时开启时，先换成等宽 `zero.tf`，再换成斜杠等宽零 `zero.tf.zero`。
+- 不支持 `bake_zero`：配置中若写 `bake_zero: true` 会直接报错。
 - 明确不迁：`onum` / `lnum` / `pnum`、`smcp` / `c2sc`、`cpsp`、Fira `calt`、`ordn`、`locl`、风格集 `ss*`、`salt` / `aalt`，以及 `frac` / 上下标等。
 
 特性所需的未编码备用字形（如 `fi`、`*.tf`、`*.case`、`zero.zero`）会额外拷贝并加 `fg.` 前缀；文楷面向 CJK 的特性予以保留。
