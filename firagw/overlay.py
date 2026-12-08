@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""按 cmap 交集把覆盖字体的轮廓与水平度量写入底本。"""
+"""按 cmap 交集把覆盖字体的轮廓与水平度量写入底本，并迁入选定 OpenType 特性。"""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables.ttProgram import Program
 
 from firagw.config import Config
+from firagw.features import apply_selected_features
 from firagw.names import set_family_names, unique_glyph_name
 from firagw.util import (
     codepoint_label,
@@ -148,9 +149,11 @@ def overlay_one(
         scale = 1.0
     print("  UPM 底本=%s 覆盖=%s 缩放=%s" % (base_upm, overlay_upm, scale))
 
-    for tag in ("fvar", "avar", "STAT", "kern"):
+    for tag in ("fvar", "avar", "STAT"):
         if tag in overlay:
             print("  注意：覆盖字体含有 %s 表，不会迁移。" % tag)
+    if "kern" in overlay:
+        print("  注意：覆盖字体含有旧版 kern 表；西文字距改从 GPOS kern 特性迁入（若已配置）。")
 
     original_tables = set(base.keys())
     metrics_before = snapshot_line_metrics(base)
@@ -209,6 +212,18 @@ def overlay_one(
             copied[src_name] = new_name
         update_cmap_codepoint(base, cp, new_name)
         replaced += 1
+
+    feature_stats = apply_selected_features(
+        base,
+        overlay,
+        cfg,
+        copied,
+        existing_names,
+        glyph_order,
+        scale,
+    )
+    for note in feature_stats.get("notes") or []:
+        print("  特性：%s" % note)
 
     base.setGlyphOrder(glyph_order)
     if hasattr(base["maxp"], "numGlyphs"):
@@ -269,6 +284,7 @@ def overlay_one(
         "base_upm": base_upm,
         "overlay_upm": overlay_upm,
         "metrics": metrics_after,
+        "features": feature_stats,
     }
 
 

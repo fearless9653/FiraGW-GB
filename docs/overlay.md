@@ -5,9 +5,20 @@
 - 只输出 Light / Regular / Medium 三个静态比例宽字重。
 - 只替换 cmap 交集（含西文标点与交集内的 PUA）；不补覆盖字体独有码位，不拷贝其独有私用区字形。
 - Fira Sans 的轮廓和水平度量按 unitsPerEm 缩放到底本 UPM 后写入；保留文楷的行高、垂直度量和 UVS。
-- 不迁移 Fira Sans 的 kern / calt / 斜体 / 可变轴 / hinting。
 - 不替换汉字、谚文、中文全角标点（它们通常不在交集内）。
 - 新字形名称默认前缀为 `fg.`。
+- 不迁移斜体、可变轴、旧版 `kern` 表与 hinting。
+
+## OpenType 特性
+
+由 `config.yaml` 的 `features` 段控制，在文楷原有 GSUB/GPOS 上**追加** Fira 的选定查找，不整表替换：
+
+- `bake_zero: true`：默认把 U+0030 烘焙为 Fira 的 `zero.zero` 斜杠零（不依赖应用打开 `zero` 特性）。
+- `import: [liga, kern]`：迁入后由 shaping 默认启用——标准连字与西文字距。
+- `optional: [tnum, case]`：可开关；`tnum` 在烘焙斜杠零时把默认零映射到 `zero.tf.zero`（斜杠等宽零）。
+- 明确不迁：`onum` / `lnum` / `pnum`、`smcp` / `c2sc`、`cpsp`、Fira `calt`、`ordn`、`locl`、风格集 `ss*`、`salt` / `aalt`，以及 `frac` / 上下标等。
+
+特性所需的未编码备用字形（如 `fi`、`*.tf`、`*.case`、`zero.zero`）会额外拷贝并加 `fg.` 前缀；文楷面向 CJK 的特性予以保留。
 
 家族名、字重、上游仓库、资产匹配、缩放、保留名校验、版权与版本拼接都在配置里。菜单家族名为 `FiraGW GB`（取自 Fira + LXGW），PostScript 与输出文件名使用无空格的 `FiraGWGB`。
 

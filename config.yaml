@@ -110,6 +110,18 @@ overlay:
           - "*Condensed*"
           - "*Mono*"
 
+
+# OpenType 特性：斜杠零默认烘焙；liga/kern 默认生效；tnum/case 可开关。
+# 不迁入 onum/lnum/pnum/smcp/c2sc/cpsp/calt/ordn/locl/ss*/salt 等低频或风格向特性。
+features:
+  bake_zero: true
+  import:
+    - liga
+    - kern
+  optional:
+    - tnum
+    - case
+
 verify:
   check_ascii_letters_digits: true
   must_match_overlay:
